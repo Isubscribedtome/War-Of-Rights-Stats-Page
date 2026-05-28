@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Steam Stats Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; }
+    .game-card { transition: all 0.2s; }
+    .game-card:hover { transform: translateY(-4px); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1); }
+  </style>
+</head>
+<body class="bg-gray-950 text-gray-100">
+  <div class="max-w-7xl mx-auto p-6">
+    <header class="flex justify-between items-center mb-8">
+      <h1 class="text-4xl font-bold text-white">My Steam Stats</h1>
+      <div class="flex gap-4">
+        <input id="steamid" type="text" placeholder="Your SteamID64" 
+               class="bg-gray-900 border border-gray-700 rounded-lg px-4 py-2 w-64">
+        <input id="apikey" type="text" placeholder="Steam API Key" 
+               class="bg-gray-900 border border-gray-700 rounded-lg px-4 py-2 w-80">
+        <button onclick="loadData()" 
+                class="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded-lg font-medium">
+          Load Stats
+        </button>
+      </div>
+    </header>
+
+    <div id="status" class="mb-6 text-sm"></div>
+
+    <!-- Summary Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8" id="summary">
+      <!-- Populated by JS -->
+    </div>
+
+    <!-- Games Table -->
+    <div class="bg-gray-900 rounded-2xl overflow-hidden">
+      <div class="p-6 border-b border-gray-800 flex justify-between items-center">
+        <h2 class="text-2xl font-semibold">Games & Playtime</h2>
+        <input id="search" type="text" placeholder="Search games..." 
+               onkeyup="filterGames()" class="bg-gray-800 border border-gray-700 rounded-lg px-4 py-2">
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full" id="games-table">
+          <thead>
+            <tr class="border-b border-gray-800">
+              <th class="text-left p-6">Game</th>
+              <th class="text-right p-6">Playtime (hrs)</th>
+              <th class="text-right p-6">Last Played</th>
+            </tr>
+          </thead>
+          <tbody id="games-body" class="divide-y divide-gray-800">
+            <!-- Populated by JS -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Playtime Chart -->
+    <div class="mt-8 bg-gray-900 rounded-2xl p-6">
+      <h2 class="text-2xl font-semibold mb-6">Top 10 by Playtime</h2>
+      <canvas id="playtimeChart" height="120"></canvas>
+    </div>
+  </div>
+
+  <script>
+    let allGames = [];
+
+    async function loadData() {
+      const steamid = document.getElementById('steamid').value.trim();
+      const apikey = document.getElementById('apikey').value.trim();
+      const status = document.getElementById('status');
+
+      if (!steamid || !apikey) {
+        status.innerHTML = `<span class="text-red-400">Please enter both SteamID64 and API Key</span>`;
+        return;
+      }
+
+      status.innerHTML = `<span class="text-blue-400">Loading your Steam data...</span>`;
+
+      try {
+        // Get owned games
+        const ownedRes = await fetch(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key=${apikey}&steamid=${steamid}&include_appinfo=true&include_played_free_games=true&format=json`);
+        const ownedData = await ownedRes.json();
+
+        if (!ownedData.response?.games) throw new Error("Failed to load games");
+
+        allGames = ownedData.response.games.sort((a, b) => b.playtime_forever - a.playtime_forever);
+
+        // Render summary
+        renderSummary(allGames);
+        
+        // Render table
+        renderGamesTable(allGames);
+        
+        // Render chart
+        renderChart(allGames.slice(0, 10));
+
+        status.innerHTML = `<span class="text-green-400">Loaded ${allGames.length} games successfully!</span>`;
+      } catch (err) {
+        console.error(err);
+        status.innerHTML = `<span class="text-red-400">Error: ${err.message}. Make sure your profile is public and keys are correct.</span>`;
+      }
+    }
+
+    function renderSummary(games) {
+      const totalHours = Math.round(games.reduce((sum, g) => sum + g.playtime_forever, 0) / 60);
+      const playedGames = games.filter(g => g.playtime_forever > 0).length;
+
+      document.getElementById('summary').innerHTML = `
+        <div class="bg-gray-900 rounded-2xl p-6">
+          <div class="text-gray-400 text-sm">Total Games</div>
+          <div class="text-5xl font-bold mt-2">${games.length}</div>
+        </div>
+        <div class="bg-gray-900 rounded-2xl p-6">
+          <div class="text-gray-400 text-sm">Games Played</div>
+          <div class="text-5xl font-bold mt-2">${playedGames}</div>
+        </div>
+        <div class="bg-gray-900 rounded-2xl p-6">
+          <div class="text-gray-400 text-sm">Total Playtime</div>
+          <div class="text-5xl font-bold mt-2">${totalHours}</div>
+          <div class="text-sm text-gray-500">hours</div>
+        </div>
+        <div class="bg-gray-900 rounded-2xl p-6">
+          <div class="text-gray-400 text-sm">Avg Playtime/Game</div>
+          <div class="text-5xl font-bold mt-2">${playedGames ? Math.round(totalHours / playedGames) : 0}</div>
+          <div class="text-sm text-gray-500">hours</div>
+        </div>
+      `;
+    }
+
+    function renderGamesTable(games) {
+      const tbody = document.getElementById('games-body');
+      tbody.innerHTML = games.map(game => `
+        <tr class="game-card hover:bg-gray-800">
+          <td class="p-6 flex items-center gap-4">
+            <img src="https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appid}/header.jpg" 
+                 onerror="this.src='https://via.placeholder.com/120x45?text=No+Image'" 
+                 class="h-11 rounded">
+            <div>
+              <div class="font-medium">${game.name}</div>
+              <div class="text-xs text-gray-500">AppID: ${game.appid}</div>
+            </div>
+          </td>
+          <td class="p-6 text-right font-mono">${(game.playtime_forever / 60).toFixed(1)}</td>
+          <td class="p-6 text-right text-sm text-gray-400">
+            ${game.rtime_last_played ? new Date(game.rtime_last_played * 1000).toLocaleDateString() : 'Never'}
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function filterGames() {
+      const term = document.getElementById('search').value.toLowerCase();
+      const filtered = allGames.filter(g => g.name.toLowerCase().includes(term));
+      renderGamesTable(filtered);
+    }
+
+    let chartInstance;
+    function renderChart(topGames) {
+      const ctx = document.getElementById('playtimeChart');
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: topGames.map(g => g.name.length > 25 ? g.name.substring(0, 22) + '...' : g.name),
+          datasets: [{
+            label: 'Hours Played',
+            data: topGames.map(g => (g.playtime_forever / 60).toFixed(1)),
+            backgroundColor: '#3b82f6',
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+    }
+
+    // Optional: Load example data on page load for demo
+    window.onload = () => {
+      console.log("%cSteam Stats Dashboard ready. Enter your SteamID64 and API Key above.", "color:#60a5fa");
+    };
+  </script>
+</body>
+</html>
